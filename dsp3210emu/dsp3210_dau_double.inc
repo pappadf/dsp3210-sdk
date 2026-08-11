@@ -40,6 +40,9 @@ double dsp3210_dsp32_to_double(uint32_t w)
 #define DSP32_MAX ((2.0 - 0x1p-31) * 0x1p127)   /* 40-bit range */
 #define DSP32_SAT ((2.0 - 0x1p-23) * 0x1p127)   /* 0x7FFFFFFF */
 #define DSP32_MIN_POS 0x1p-127                  /* e = 1, f = 0 */
+#define DSP32_MIN_NEG ((1.0 + 0x1p-31) * 0x1p-127) /* largest (closest to
+                                                      zero) negative:
+                                                      M = -(1+2^-31), e=1 */
 
 uint32_t dsp3210_double_to_dsp32(double v)
 {
@@ -83,7 +86,11 @@ static double da_flags(dsp3210_emu *s, double res, int affect_vu)
         if (fabs(res) > DSP32_MAX) {         /* 40-bit range ≈ ±2·2^127 */
             V = 1;
             res = res < 0 ? -DSP32_SAT : DSP32_SAT;
-        } else if (res != 0.0 && fabs(res) < DSP32_MIN_POS) {
+        } else if (res != 0.0 && (res > 0.0 ? res < DSP32_MIN_POS
+                                             : res > -DSP32_MIN_NEG)) {
+            /* the ranges are asymmetric [IM §7.5.3.4]: negative
+             * magnitudes start at (1+2^-31)*2^-127, so -(1*2^-127) is in
+             * the underflow gap */
             U = 1;
             res = 0.0;                       /* flush to zero */
         }

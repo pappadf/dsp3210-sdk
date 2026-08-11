@@ -1211,6 +1211,77 @@ static void test_da_store_shadow_skipped_under_hooks(void)
     S.write_fn = NULL;
 }
 
+static void test_da_underflow_at_e0(void)
+{
+    /* [IM §7.5.3.4] Underflow is a NONZERO result below 1*2^-127, which
+     * includes a product whose biased exponent normalises to exactly 0:
+     * |v| in [2^-128, 2^-127).  Operand exponents 0x2C + 0x54 - 0x80 = 0
+     * with |M1*M2| in [1,2), so the result must flush to zero with BOTH
+     * Z and U set (and request the vector-5 error when unmasked) — not
+     * read as a clean zero. */
+    const uint32_t p[] = {
+        e_damac(3, 4, 0, 0, 3, DF(6, 0), DF(5, 0), DF_NOWR), /* a3 = *r5 * *r6 */
+    };
+    prog(p, 1);
+    S.r[5] = 0x100;
+    S.r[6] = 0x110;
+    dsp3210_poke(&S, 0x100, 4, 0xfad5b92cu);   /* M = -1.04, e = 0x2C */
+    dsp3210_poke(&S, 0x110, 4, 0xf3f3e554u);   /* M = -1.09, e = 0x54 */
+    steps(1);
+    CHECK(dsp3210_acc_get(&S, 3) == 0.0);
+    CHECK((S.ps & DSP3210_PS_Z) != 0);
+    CHECK((S.ps & DSP3210_PS_U) != 0);
+    CHECK((S.ps & DSP3210_PS_V) == 0);
+    CHECK((S.ps & DSP3210_PS_N) == 0);
+    /* a true zero result still reads Z-only: 0.0 * X */
+    const uint32_t q[] = {
+        e_damac(3, 4, 0, 0, 2, DF(6, 0), DF(5, 0), DF_NOWR),
+    };
+    prog(q, 1);
+    S.r[5] = 0x100;
+    S.r[6] = 0x110;
+    dsp3210_poke(&S, 0x100, 4, 0);             /* zero operand */
+    steps(1);
+    CHECK(dsp3210_acc_get(&S, 2) == 0.0);
+    CHECK((S.ps & DSP3210_PS_Z) != 0);
+    CHECK((S.ps & DSP3210_PS_U) == 0);
+}
+
+static void test_da_dirty_zero_operands(void)
+{
+    /* A zero-exponent accumulator (e.g. an integer-lane deposit whose
+     * unpredictable exponent is 0) is a dirty zero and reads as zero in
+     * every operand position [IM §3.3.3]: round() of it is a clean zero
+     * (Z, no U), and as an adder input it contributes nothing. */
+    const uint32_t p[] = {
+        e_daspec(3, 3, DF_ACC(1), DF_NOWR),    /* a3 = int16(a1): dirty a3 */
+        e_daspec(4, 2, DF_ACC(3), DF_NOWR),    /* a2 = round(a3) */
+    };
+    prog(p, 2);
+    steps(2);
+    CHECK(dsp3210_acc_get(&S, 2) == 0.0);
+    CHECK((S.ps & DSP3210_PS_Z) != 0);
+    CHECK((S.ps & DSP3210_PS_U) == 0);
+}
+
+static void test_da_negated_boundary_underflows(void)
+{
+    /* -(1 * 2^-127): the negation of the smallest representable positive
+     * lands in the unrepresentable gap (negative magnitudes start at
+     * (1+2^-31) * 2^-127), so a1 = -a0 must flush to zero with U set
+     * [IM §7.5.3.4] — the negated value is an internal datapath value,
+     * not a stored dirty zero. */
+    const uint32_t p[] = {
+        e_damac(1, 4, 1, 0, 1, 0, DF_ACC(0), DF_NOWR),   /* a1 = -a0 */
+    };
+    prog(p, 1);
+    dsp3210_acc_set(&S, 0, ldexp(1.0, -127));
+    steps(1);
+    CHECK(dsp3210_acc_get(&S, 1) == 0.0);
+    CHECK((S.ps & DSP3210_PS_Z) != 0);
+    CHECK((S.ps & DSP3210_PS_U) != 0);
+}
+
 int main(void)
 {
     test_set24_shiftor();
@@ -1254,6 +1325,9 @@ int main(void)
     test_latency_settles_in_waiti();
     test_da_store_misaligned_raises_aerr();
     test_da_store_shadow_skipped_under_hooks();
+    test_da_underflow_at_e0();
+    test_da_dirty_zero_operands();
+    test_da_negated_boundary_underflows();
 
     if (failures) {
         printf("%d FAILURE(S)\n", failures);

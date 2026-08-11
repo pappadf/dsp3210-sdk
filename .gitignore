@@ -44,6 +44,8 @@ dsp3210emu/test_dsp3210_emu_exact
 toolchain-tests/roundtrip
 toolchain-tests/run_apps
 toolchain-tests/run_apps_exact
+sail-crosscheck/sweep
+sail-crosscheck/lockstep
 
 # Editor and OS cruft
 .DS_Store

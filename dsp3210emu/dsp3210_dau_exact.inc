@@ -188,7 +188,11 @@ static dsp3210_acc dau_add(dsp3210_acc s, int64_t pm, int pe)
     int64_t sm, rm;
     int se, re;
 
-    sm = (s.e == 0) ? 0 : shl64(s.m, SC_MUL - SC_ACC);  /* 31 -> 46 bits */
+    /* zero iff the mantissa is zero: operand-level dirty zeros were
+     * flushed at the read; an internal value at exponent <= 0 (a negated
+     * 1*2^-127, a tiny product) is NOT a zero — it underflows via
+     * da_flags after the add [IM §7.5.3.4] */
+    sm = (s.m == 0) ? 0 : shl64(s.m, SC_MUL - SC_ACC);  /* 31 -> 46 bits */
     se = s.e;
 
     if (sm == 0 && pm == 0)
@@ -230,12 +234,14 @@ static dsp3210_acc acc_negate(dsp3210_acc a)
 }
 
 /* round(): 40-bit -> 32-bit, round to nearest, ties to the greater
- * value, guard bits cleared [IM ROUND page] */
+ * value, guard bits cleared [IM ROUND page].  A zero-exponent operand is
+ * a (possibly dirty) zero and is treated as zero [IM §3.3.3] — it must
+ * not round its raw integer-lane bits. */
 static dsp3210_acc acc_round(dsp3210_acc a)
 {
     int e = a.e;
     if (a.e == 0)
-        return a;
+        return acc_zero();
     a.m = shl64((a.m + 128) >> 8, 8);        /* +2^7 then truncate */
     norm_at(&a.m, &e, SC_ACC);
     a.e = (int16_t)e;
@@ -356,18 +362,21 @@ static dsp3210_acc acc_from_ieee(uint32_t w)
 /*
  * Flags and the clip-test history from an exact result.  Overflow and
  * underflow are judged against the 40-bit range: |value| <= (2-2^-31) *
- * 2^127 and >= 1 * 2^-127, i.e. the exponent leaving [1,255] after
- * normalisation [IM §8.2.1, DOC §1.5.6].
+ * 2^127 and >= 1 * 2^-127, i.e. a normalised exponent above 255
+ * (overflow) or, for a nonzero mantissa, below 1 (underflow) [IM
+ * §7.5.3.4, §8.2.1].  A biased exponent of exactly 0 with a nonzero
+ * mantissa IS an underflow (|v| in [2^-128, 2^-127)): the test must not
+ * treat it as an already-zero result.
  */
 static dsp3210_acc da_flags(dsp3210_emu *s, dsp3210_acc res, int affect_vu)
 {
     unsigned N, Z, V = 0, U = 0;
-    if (affect_vu && res.e != 0) {
+    if (affect_vu) {
         if (res.e > 255) {
             V = 1;
             res.m = res.m < 0 ? -(INT64_C(1) << 32) : (INT64_C(1) << 32) - 1;
             res.e = 255;                     /* saturate */
-        } else if (res.e < 1) {
+        } else if (res.m != 0 && res.e < 1) {
             U = 1;
             res = acc_zero();                /* flush to zero */
         }
@@ -499,7 +508,11 @@ static void da_postmod_only(dsp3210_emu *s, unsigned z, const da_opnd *y,
  * from an accumulator; a memory operand has zero guard bits. */
 static dsp3210_acc da_adder(const da_opnd *o)
 {
-    return o->from_acc ? o->val : dsp3210_acc_unpack(o->raw);
+    /* a stored zero exponent is a (possibly dirty) zero, flushed at the
+     * read [IM §3.3.3]; unpack already does this for memory operands */
+    if (o->from_acc)
+        return o->val.e == 0 ? acc_zero() : o->val;
+    return dsp3210_acc_unpack(o->raw);
 }
 
 /* An operand feeding the MULTIPLIER is always 32-bit: an accumulator's
@@ -830,8 +843,10 @@ static int exec_da(dsp3210_emu *s, uint32_t w)
             adder = acc_zero();
         else if (m == 5)
             adder = dsp3210_acc_unpack(ONE);
-        else
-            adder = s->a[m].x;
+        else {
+            /* dirty zero flushed at the operand read [IM §3.3.3] */
+            adder = s->a[m].x.e == 0 ? acc_zero() : s->a[m].x;
+        }
         dau_mul(da_mult(&Y), da_mult(&X), &pm, &pe);
         tap = (fmt == 2);
     }

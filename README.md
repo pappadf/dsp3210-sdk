@@ -34,6 +34,7 @@ it as ground truth.
 | [`dsp3210asm/`](dsp3210asm/) | reference **assembler** - two-pass, labels, data directives; its input syntax is exactly the disassembler's output syntax, so the pair round-trips. 138 unit vectors. |
 | [`dsp3210emu/`](dsp3210emu/) | reference **emulator core** - complete instruction-set decode, exact CA (integer/branch/move) semantics, the full exception model.  One shared core with **two drop-in DAU implementations** selected at build time: approximate (host doubles - simple, fast) and exact (integer 40-bit accumulators, exact multiplier/adder/rounding).  Builds `libdsp3210emu.a` and `libdsp3210emu-exact.a` from the same sources. |
 | [`toolchain-tests/`](toolchain-tests/) | the three tools tested **in combination**: a ~12-million-word disassemble→assemble→disassemble sweep, plus seven DSP programs assembled and executed on **both** DAUs against hand-computed results. |
+| [`sail-crosscheck/`](sail-crosscheck/) | differential validation against **[dsp3210-sail](https://github.com/pappadf/dsp3210-sail)**, an independent formal Sail specification of the DSP3210: a decoder-equivalence sweep and instruction-by-instruction lockstep co-simulation.  Needs the external checkout; not part of the default build. |
 | [`docs/`](docs/) | **[the DSP3210 CPU programmer's reference](docs/dsp3210-cpu-reference.md)** - registers, memory model, DSP32 float format, execution/exception rules and the complete instruction set with encodings, written from scratch (the AT&T manual only circulates as unsearchable page scans). |
 
 Which DAU?  Start with the approximate one (the default: simpler,
@@ -111,7 +112,19 @@ loops, subroutine calls, DAU multiply-accumulate and interrupt handling.
 - CI runs all of it on gcc and clang (Linux) and clang (macOS), and once
   more under AddressSanitizer and UndefinedBehaviorSanitizer - a
   reference model is only ground truth if it is also free of undefined
-  behaviour.
+  behaviour;
+- the toolchain has additionally been **verified against
+  [dsp3210-sail](https://github.com/pappadf/dsp3210-sail)**, an
+  independently written formal specification of the DSP3210 (in
+  [Sail](https://github.com/rems-project/sail), from the same
+  Information Manual): the disassembler agrees byte-for-byte over a
+  37.5-million-word decode sweep, and the emulator agrees with the model
+  in instruction-by-instruction lockstep over hundreds of thousands of
+  steps of directed and constrained-random programs, full architectural
+  state compared after every step (see
+  [`sail-crosscheck/`](sail-crosscheck/)).  Because the two projects are
+  independent transcriptions of the manual, each validates the other -
+  exactly the "foreign code" that a self-consistent toolchain needs.
 
 ## Provenance
 
